@@ -2,25 +2,28 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeft,
   BarChart3,
   Bell,
-  CalendarDays,
   FileText,
   KeyRound,
-  LogOut,
+  Lock,
   MapPin,
   Package,
+  PackageCheck,
   Plus,
-  Share2,
-  ShoppingCart,
-  Store,
   Truck,
   Users,
   UtensilsCrossed,
 } from "lucide-react";
-import DashboardView, { type DashboardPayload } from "@/components/DashboardView";
+import DashboardView, {
+  type DashboardPayload,
+} from "@/components/DashboardView";
 import EventsView from "@/components/EventsView";
 import InventoryView from "@/components/InventoryView";
+import MainLauncher, {
+  type LauncherDestination,
+} from "@/components/MainLauncher";
 import {
   AddLocationModal,
   AlertsDrawer,
@@ -28,13 +31,13 @@ import {
   ShareInstallModal,
 } from "@/components/ModalsAndDrawers";
 import PersistentLoginModal from "@/components/PersistentLoginModal";
-import PosView from "@/components/PosView";
 import PrintCenterModal, {
   type PrintModalPayload,
 } from "@/components/PrintCenterModal";
 import ProductsView from "@/components/ProductsView";
 import ReportsView from "@/components/ReportsView";
 import RestockView from "@/components/RestockView";
+import SpatialSalesWorkspace from "@/components/SpatialSalesWorkspace";
 import StaffSettingsView from "@/components/StaffSettingsView";
 import { roleLabel } from "@/lib/format";
 import type {
@@ -54,15 +57,14 @@ import type {
   Supplier,
 } from "@/lib/types";
 
-type NavTabId =
-  | "pos"
-  | "events"
-  | "reports"
-  | "dashboard"
-  | "inventory"
+type ActiveScreen = "launcher" | "sales" | "settings" | "reports";
+type SettingsSubTab =
+  | "staff"
   | "products"
-  | "restock"
-  | "staff";
+  | "fixed_menus"
+  | "inventory"
+  | "restock";
+type ReportsSubTab = "z_reports" | "analytics";
 
 const DEFAULT_BUSINESS: BusinessSettings = {
   businessName: "Restorant & Market Tirana",
@@ -90,10 +92,16 @@ export default function InventoryProPage() {
     []
   );
   const [showDefaultLoginHint, setShowDefaultLoginHint] = useState(false);
-  const [dbEngine, setDbEngine] = useState("Cloud Postgres");
+
+  // 3-Step Zero-Clutter Navigation State
+  const [screen, setScreen] = useState<ActiveScreen>("launcher");
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [pendingDestination, setPendingDestination] =
+    useState<LauncherDestination>("sales");
+  const [settingsTab, setSettingsTab] = useState<SettingsSubTab>("staff");
+  const [reportsTab, setReportsTab] = useState<ReportsSubTab>("z_reports");
 
   // Operational state (loaded ONLY when authenticated)
-  const [activeTab, setActiveTab] = useState<NavTabId>("pos");
   const [locations, setLocations] = useState<LocationBranch[]>([]);
   const [activeLocationId, setActiveLocationId] = useState<string>("");
   const [days, setDays] = useState<number>(7);
@@ -136,7 +144,7 @@ export default function InventoryProPage() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4200);
+    const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -144,15 +152,15 @@ export default function InventoryProPage() {
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       const data = await res.json();
-      setAuthenticated(Boolean(data?.authenticated && data?.user));
+      const isAuthed = Boolean(data?.authenticated && data?.user);
+      setAuthenticated(isAuthed);
       setCurrentUser(data?.user || null);
       if (data?.business) setBusiness(data.business);
       if (Array.isArray(data?.userDirectory)) {
         setUserDirectory(data.userDirectory);
       }
       setShowDefaultLoginHint(Boolean(data?.showDefaultLoginHint));
-      if (data?.dbEngine) setDbEngine(data.dbEngine);
-      return Boolean(data?.authenticated && data?.user);
+      return isAuthed;
     } catch {
       setAuthenticated(false);
       setCurrentUser(null);
@@ -176,6 +184,8 @@ export default function InventoryProPage() {
       if (res.status === 401) {
         setAuthenticated(false);
         setCurrentUser(null);
+        setScreen("launcher");
+        setLoginModalOpen(true);
         await fetchAuthMe();
         return;
       }
@@ -220,15 +230,50 @@ export default function InventoryProPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleLoginSuccess = async () => {
-    const ok = await fetchAuthMe();
-    if (ok) {
-      setActiveTab("pos");
-      await fetchBootstrap("", days);
+  // Launcher Action Handler: 1. Main Launcher -> 2. Fast PIN Login Modal -> 3. Target Workspace
+  const handleSelectLauncherDestination = (dest: LauncherDestination) => {
+    setPendingDestination(dest);
+
+    if (!authenticated || !currentUser) {
+      setLoginModalOpen(true);
+      return;
     }
+
+    // Enforce Manager-only gate on KONFIGURIME
+    if (dest === "settings" && currentUser.role !== "manager") {
+      notify(
+        "error",
+        "KONFIGURIME kërkon identifikim si Menaxher. Zgjidhni një llogari Menaxheri."
+      );
+      setLoginModalOpen(true);
+      return;
+    }
+
+    setScreen(dest);
   };
 
-  const handleLogout = async () => {
+  const handlePinLoginSuccess = async (
+    loggedInUser: SafeUser,
+    destination: LauncherDestination
+  ) => {
+    setCurrentUser(loggedInUser);
+    setAuthenticated(true);
+    setLoginModalOpen(false);
+
+    if (destination === "settings" && loggedInUser.role !== "manager") {
+      notify("error", "KONFIGURIME lejohet vetëm për rolin Menaxher.");
+      setScreen("sales");
+    } else {
+      setScreen(destination);
+    }
+
+    await fetchBootstrap("", days);
+  };
+
+  // Locks session immediately and opens the PIN Login Modal for the next staff member
+  const handleLockAndOpenPinModal = async (
+    nextDest: LauncherDestination = "sales"
+  ) => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
@@ -241,6 +286,9 @@ export default function InventoryProPage() {
     setOrders([]);
     setEvents([]);
     setPrintPayload(null);
+    setScreen("launcher");
+    setPendingDestination(nextDest);
+    setLoginModalOpen(true);
     await fetchAuthMe();
   };
 
@@ -257,7 +305,8 @@ export default function InventoryProPage() {
         return;
       }
       await fetchBootstrap();
-      setActiveTab("restock");
+      setScreen("settings");
+      setSettingsTab("restock");
       notify("success", data?.message || "Porositë e furnizimit u krijuan!");
     } catch {
       notify("error", "Gabim rrjeti.");
@@ -265,83 +314,30 @@ export default function InventoryProPage() {
   };
 
   const isManager = currentUser?.role === "manager";
-
-  const visibleTabs = useMemo(() => {
-    const allTabs: Array<{
-      id: NavTabId;
-      label: string;
-      icon: React.ReactNode;
-      managerOnly?: boolean;
-    }> = [
-      {
-        id: "pos",
-        label: "Arka",
-        icon: <ShoppingCart className="h-4 w-4" />,
-      },
-      {
-        id: "events",
-        label: "Eventet",
-        icon: <CalendarDays className="h-4 w-4" />,
-      },
-      {
-        id: "reports",
-        label: "Raportet",
-        icon: <FileText className="h-4 w-4" />,
-      },
-      {
-        id: "dashboard",
-        label: "Përmbledhje",
-        icon: <BarChart3 className="h-4 w-4" />,
-        managerOnly: true,
-      },
-      {
-        id: "inventory",
-        label: "Stoku",
-        icon: <Package className="h-4 w-4" />,
-      },
-      {
-        id: "products",
-        label: "Menuja",
-        icon: <UtensilsCrossed className="h-4 w-4" />,
-        managerOnly: true,
-      },
-      {
-        id: "restock",
-        label: "Furnizim",
-        icon: <Truck className="h-4 w-4" />,
-        managerOnly: true,
-      },
-      {
-        id: "staff",
-        label: "Stafi",
-        icon: <Users className="h-4 w-4" />,
-        managerOnly: true,
-      },
-    ];
-    return allTabs.filter((t) => !t.managerOnly || isManager);
-  }, [isManager]);
-
-  const currentTab: NavTabId = useMemo(
-    () =>
-      visibleTabs.some((t) => t.id === activeTab) ? activeTab : "pos",
-    [visibleTabs, activeTab]
-  );
-
   const openAlertsCount = useMemo(
     () => alerts.filter((a) => a.status === "OPEN").length,
     [alerts]
   );
 
+  // Never allow rendering an operational screen if unauthenticated or unauthorized
+  const effectiveScreen: ActiveScreen = useMemo(() => {
+    if (!authenticated || !currentUser) return "launcher";
+    if (screen === "settings" && currentUser.role !== "manager") {
+      return "launcher";
+    }
+    return screen;
+  }, [authenticated, currentUser, screen]);
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Toast Notification */}
+    <div className="min-h-screen bg-[#F3F4F6] text-slate-900">
+      {/* Toast Feedback */}
       {toast && (
-        <div className="no-print fixed top-4 right-4 z-[60] max-w-sm animate-in fade-in slide-in-from-top-2">
+        <div className="no-print fixed top-4 right-4 z-[70] max-w-sm">
           <div
-            className={`rounded-2xl border px-4 py-3 text-xs font-bold shadow-lg ${
+            className={`rounded-2xl border px-4 py-3 text-xs font-extrabold shadow-lg ${
               toast.type === "success"
-                ? "border-emerald-200 bg-emerald-600 text-white"
-                : "border-rose-200 bg-rose-600 text-white"
+                ? "border-emerald-500 bg-emerald-600 text-white"
+                : "border-rose-500 bg-rose-600 text-white"
             }`}
           >
             {toast.text}
@@ -349,320 +345,370 @@ export default function InventoryProPage() {
         </div>
       )}
 
-      {/* ALWAYS-ON PERSISTENT LOGIN MODAL WHEN UNAUTHENTICATED OR LOCKED */}
-      {authChecked && (!authenticated || !currentUser) && (
-        <>
-          {/* Locked Non-Operational Backdrop Shell */}
-          <div
-            className="no-print pointer-events-none min-h-screen select-none blur-xs"
-            aria-hidden="true"
-          >
-            <header className="border-b border-slate-200 bg-white px-6 py-4">
-              <div className="mx-auto flex max-w-7xl items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white">
-                    <Store className="h-5 w-5 text-emerald-400" />
-                  </div>
-                  <span className="text-base font-extrabold">
-                    {business.businessName}
-                  </span>
-                </div>
-                <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-500">
-                  E Kyçur — Kërkohet Identifikim
-                </span>
-              </div>
-            </header>
-          </div>
-
-          <PersistentLoginModal
-            business={business}
-            userDirectory={userDirectory}
-            showDefaultLoginHint={showDefaultLoginHint}
-            dbEngine={dbEngine}
-            onLoginSuccess={handleLoginSuccess}
-            onOpenShareModal={() => setShareOpen(true)}
-          />
-        </>
+      {/* STEP 1: MINIMALIST ENTRY LAUNCHER */}
+      {authChecked && effectiveScreen === "launcher" && (
+        <MainLauncher
+          business={business}
+          currentUser={authenticated ? currentUser : null}
+          onSelectDestination={handleSelectLauncherDestination}
+          onLockExit={() => handleLockAndOpenPinModal("sales")}
+          onOpenShareModal={() => setShareOpen(true)}
+        />
       )}
 
-      {/* AUTHENTICATED OPERATIONAL WORKSPACE */}
-      {authChecked && authenticated && currentUser && (
-        <>
-          {/* Top Navigation Bar */}
-          <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-              {/* Brand & Location Switcher */}
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-white shadow-xs">
-                  <Store className="h-5 w-5 text-emerald-400" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base">
-                      {business.businessName}
-                    </span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                        currentUser.role === "manager"
-                          ? "bg-slate-900 text-white"
-                          : currentUser.role === "waiter"
-                          ? "bg-emerald-600 text-white"
-                          : "bg-amber-600 text-white"
-                      }`}
-                    >
-                      {roleLabel(currentUser.role)}
-                    </span>
-                  </div>
+      {/* STEP 3: SPATIAL FLOOR PLAN (`Tavolinat`) & FOCUSED RIGHT SIDEBAR */}
+      {authChecked &&
+        authenticated &&
+        currentUser &&
+        effectiveScreen === "sales" && (
+          <SpatialSalesWorkspace
+            business={business}
+            currentUser={currentUser}
+            locations={locations}
+            activeLocationId={activeLocationId}
+            onChangeLocation={(locId) => {
+              setActiveLocationId(locId);
+              void fetchBootstrap(locId, days);
+            }}
+            products={products}
+            inventory={inventory}
+            orders={orders}
+            events={events}
+            fixedMenus={fixedMenus}
+            staffDirectory={staffDirectory}
+            openAlertsCount={openAlertsCount}
+            onOpenAlerts={() => setAlertsOpen(true)}
+            onBackToLauncher={() => setScreen("launcher")}
+            onLockAndSwitchWaiter={() => handleLockAndOpenPinModal("sales")}
+            onRefresh={() => fetchBootstrap()}
+            onOpenPrintModal={setPrintPayload}
+            onNotify={notify}
+          />
+        )}
 
-                  <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                    <MapPin className="h-3 w-3 text-emerald-600" />
-                    {locations.length > 1 ? (
-                      <select
-                        value={activeLocationId}
-                        onChange={(e) => {
-                          const nextLoc = e.target.value;
-                          setActiveLocationId(nextLoc);
-                          fetchBootstrap(nextLoc, days);
-                        }}
-                        className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-800 outline-none"
-                      >
-                        {locations.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="font-semibold text-slate-700">
-                        {locations[0]?.name || "Pika Kryesore"}
-                      </span>
-                    )}
-
-                    {isManager && (
-                      <button
-                        type="button"
-                        onClick={() => setAddLocationOpen(true)}
-                        className="inline-flex items-center gap-0.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-200"
-                        title="Shto Pikë të Re"
-                      >
-                        <Plus className="h-2.5 w-2.5" /> Pikë
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Desktop Navigation Pills */}
-              <nav className="hidden items-center gap-1 lg:flex">
-                {visibleTabs.map((t) => (
+      {/* TUCKED WORKSPACE A: KONFIGURIME (Manager-Only) */}
+      {authChecked &&
+        authenticated &&
+        currentUser &&
+        isManager &&
+        effectiveScreen === "settings" && (
+          <div className="no-print min-h-screen bg-[#F3F4F6]">
+            <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
                   <button
-                    key={t.id}
                     type="button"
-                    onClick={() => setActiveTab(t.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition ${
-                      currentTab === t.id
-                        ? "bg-slate-900 text-white shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                    }`}
+                    onClick={() => setScreen("launcher")}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100"
                   >
-                    {t.icon}
-                    {t.label}
+                    <ArrowLeft className="h-4 w-4" />
+                    Menuja Kryesore
                   </button>
-                ))}
-              </nav>
+                  <h1 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                    Konfigurime — Menaxher:{" "}
+                    <span className="text-emerald-700">
+                      {currentUser.fullName}
+                    </span>
+                  </h1>
+                </div>
 
-              {/* Right Utility Controls */}
-              <div className="flex items-center gap-1.5">
-                <span className="hidden text-xs font-semibold text-slate-600 xl:inline mr-1">
-                  {currentUser.fullName}
-                </span>
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                    <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                    <select
+                      value={activeLocationId}
+                      onChange={(e) => {
+                        const locId = e.target.value;
+                        setActiveLocationId(locId);
+                        void fetchBootstrap(locId, days);
+                      }}
+                      className="bg-transparent font-bold text-slate-800 outline-none"
+                    >
+                      {locations.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setAddLocationOpen(true)}
+                      className="ml-1 inline-flex items-center gap-0.5 rounded-lg bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    >
+                      <Plus className="h-3 w-3" /> Pikë
+                    </button>
+                  </div>
 
-                {/* STRICT RBAC: Password Change Button ONLY for Managers */}
-                {isManager && (
                   <button
                     type="button"
                     onClick={() => setOwnPasswordOpen(true)}
-                    className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100"
-                    title="Ndrysho Fjalëkalimin (Menaxher)"
+                    className="flex h-[44px] w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    title="Ndrysho Fjalëkalimin / PIN-in Tuaj"
                   >
                     <KeyRound className="h-4 w-4" />
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  onClick={() => setAlertsOpen(true)}
-                  className="relative rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100"
-                  title="Sinjalizimet e Stokut"
-                >
-                  <Bell className="h-4 w-4" />
-                  {openAlertsCount > 0 && (
-                    <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-extrabold text-white">
-                      {openAlertsCount}
-                    </span>
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsOpen(true)}
+                    className="relative flex h-[44px] w-[44px] items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    title="Sinjalizimet e Stokut"
+                  >
+                    <Bell className="h-4 w-4" />
+                    {openAlertsCount > 0 && (
+                      <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-extrabold text-white">
+                        {openAlertsCount}
+                      </span>
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShareOpen(true)}
-                  className="rounded-xl border border-slate-200 bg-slate-50 p-2 text-slate-700 hover:bg-slate-100"
-                  title="Ndaj ose Instalo në Telefon"
-                >
-                  <Share2 className="h-4 w-4" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 hover:bg-slate-100"
-                  title="Kyç ekranin ose ndërro përdorues"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Dil</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLockAndOpenPinModal("sales")}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-extrabold text-rose-800 hover:bg-rose-100"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Dalje
+                  </button>
+                </div>
               </div>
-            </div>
-          </header>
 
-          {/* Main Operational Screen */}
-          <main className="no-print mx-auto max-w-7xl px-4 py-5 pb-24 sm:px-6 lg:pb-10">
-            {currentTab === "pos" && (
-              <PosView
-                business={business}
-                currentUser={currentUser}
-                activeLocationId={activeLocationId}
-                products={products}
-                inventory={inventory}
-                orders={orders}
-                onRefresh={() => fetchBootstrap()}
-                onOpenPrintModal={setPrintPayload}
-                onNotify={notify}
-              />
-            )}
+              {/* KONFIGURIME Module Tabs */}
+              <div className="mx-auto mt-3 flex max-w-7xl gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {[
+                  {
+                    id: "staff" as const,
+                    label: "Stafi, Printerët & QR",
+                    icon: <Users className="h-4 w-4" />,
+                  },
+                  {
+                    id: "products" as const,
+                    label: "Menuja & Recetat",
+                    icon: <UtensilsCrossed className="h-4 w-4" />,
+                  },
+                  {
+                    id: "fixed_menus" as const,
+                    label: "Menutë Fikse & Eventet",
+                    icon: <PackageCheck className="h-4 w-4" />,
+                  },
+                  {
+                    id: "inventory" as const,
+                    label: "Stoku & Inventari",
+                    icon: <Package className="h-4 w-4" />,
+                  },
+                  {
+                    id: "restock" as const,
+                    label: "Furnizim & Furnitorët",
+                    icon: <Truck className="h-4 w-4" />,
+                  },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSettingsTab(tab.id)}
+                    className={`inline-flex min-h-[46px] shrink-0 items-center gap-2 rounded-2xl px-4 text-xs font-extrabold transition ${
+                      settingsTab === tab.id
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </header>
 
-            {currentTab === "events" && (
-              <EventsView
-                business={business}
-                currentUser={currentUser}
-                activeLocationId={activeLocationId}
-                events={events}
-                fixedMenus={fixedMenus}
-                products={products}
-                onRefresh={() => fetchBootstrap()}
-                onOpenPrintModal={setPrintPayload}
-                onNotify={notify}
-              />
-            )}
+            <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+              {settingsTab === "staff" && (
+                <StaffSettingsView
+                  business={business}
+                  currentUser={currentUser}
+                  users={users}
+                  locations={locations}
+                  onRefresh={() => fetchBootstrap()}
+                  onNotify={notify}
+                />
+              )}
 
-            {currentTab === "reports" && (
-              <ReportsView
-                business={business}
-                currentUser={currentUser}
-                activeLocationId={activeLocationId}
-                staffDirectory={staffDirectory}
-                onOpenPrintModal={setPrintPayload}
-                onNotify={notify}
-              />
-            )}
+              {settingsTab === "products" && (
+                <ProductsView
+                  business={business}
+                  activeLocationId={activeLocationId}
+                  products={products}
+                  inventory={inventory}
+                  suppliers={suppliers}
+                  onRefresh={() => fetchBootstrap()}
+                  onNotify={notify}
+                />
+              )}
 
-            {isManager && currentTab === "dashboard" && (
-              <DashboardView
-                business={business}
-                activeLocationId={activeLocationId}
-                days={days}
-                onChangeDays={(d) => {
-                  setDays(d);
-                  fetchBootstrap(activeLocationId, d);
-                }}
-                dashboard={dashboard}
-                onQuickRestock={handleQuickRestock}
-              />
-            )}
+              {settingsTab === "fixed_menus" && (
+                <EventsView
+                  business={business}
+                  currentUser={currentUser}
+                  activeLocationId={activeLocationId}
+                  events={events}
+                  fixedMenus={fixedMenus}
+                  products={products}
+                  initialSubTab="menus"
+                  onRefresh={() => fetchBootstrap()}
+                  onOpenPrintModal={setPrintPayload}
+                  onNotify={notify}
+                />
+              )}
 
-            {currentTab === "inventory" && (
-              <InventoryView
-                business={business}
-                currentUser={currentUser}
-                activeLocationId={activeLocationId}
-                inventory={inventory}
-                ledger={ledger}
-                suppliers={suppliers}
-                onRefresh={() => fetchBootstrap()}
-                onNotify={notify}
-              />
-            )}
+              {settingsTab === "inventory" && (
+                <InventoryView
+                  business={business}
+                  currentUser={currentUser}
+                  activeLocationId={activeLocationId}
+                  inventory={inventory}
+                  ledger={ledger}
+                  suppliers={suppliers}
+                  onRefresh={() => fetchBootstrap()}
+                  onNotify={notify}
+                />
+              )}
 
-            {isManager && currentTab === "products" && (
-              <ProductsView
-                business={business}
-                activeLocationId={activeLocationId}
-                products={products}
-                inventory={inventory}
-                suppliers={suppliers}
-                onRefresh={() => fetchBootstrap()}
-                onNotify={notify}
-              />
-            )}
+              {settingsTab === "restock" && (
+                <RestockView
+                  business={business}
+                  activeLocationId={activeLocationId}
+                  inventory={inventory}
+                  purchaseOrders={purchaseOrders}
+                  suppliers={suppliers}
+                  onQuickRestock={handleQuickRestock}
+                  onRefresh={() => fetchBootstrap()}
+                  onNotify={notify}
+                />
+              )}
+            </main>
+          </div>
+        )}
 
-            {isManager && currentTab === "restock" && (
-              <RestockView
-                business={business}
-                activeLocationId={activeLocationId}
-                inventory={inventory}
-                purchaseOrders={purchaseOrders}
-                suppliers={suppliers}
-                onQuickRestock={handleQuickRestock}
-                onRefresh={() => fetchBootstrap()}
-                onNotify={notify}
-              />
-            )}
+      {/* TUCKED WORKSPACE B: RAPORTE (Role-Restricted) */}
+      {authChecked &&
+        authenticated &&
+        currentUser &&
+        effectiveScreen === "reports" && (
+          <div className="no-print min-h-screen bg-[#F3F4F6]">
+            <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setScreen("launcher")}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    Menuja Kryesore
+                  </button>
+                  <h1 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                    Raporte — {roleLabel(currentUser.role)}:{" "}
+                    <span className="text-emerald-700">
+                      {currentUser.fullName}
+                    </span>
+                  </h1>
+                </div>
 
-            {isManager && currentTab === "staff" && (
-              <StaffSettingsView
-                business={business}
-                currentUser={currentUser}
-                users={users}
-                locations={locations}
-                onRefresh={() => fetchBootstrap()}
-                onNotify={notify}
-              />
-            )}
-          </main>
+                <div className="flex items-center gap-2">
+                  {isManager && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setReportsTab("z_reports")}
+                        className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold ${
+                          reportsTab === "z_reports"
+                            ? "bg-slate-900 text-white"
+                            : "border border-slate-200 bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Z-Raporte & Mujore
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReportsTab("analytics")}
+                        className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold ${
+                          reportsTab === "analytics"
+                            ? "bg-slate-900 text-white"
+                            : "border border-slate-200 bg-slate-50 text-slate-700"
+                        }`}
+                      >
+                        <BarChart3 className="h-3.5 w-3.5" />
+                        Fitimi & CSV
+                      </button>
+                    </div>
+                  )}
 
-          {/* Mobile Bottom Navigation Bar */}
-          <nav className="no-print fixed right-0 bottom-0 left-0 z-30 border-t border-slate-200 bg-white/95 px-2 py-1.5 backdrop-blur-md lg:hidden">
-            <div className="flex items-center justify-around gap-1 overflow-x-auto no-scrollbar">
-              {visibleTabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTab(t.id)}
-                  className={`flex min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[10px] font-bold transition ${
-                    currentTab === t.id
-                      ? "bg-slate-900 text-white"
-                      : "text-slate-600"
-                  }`}
-                >
-                  {t.icon}
-                  <span className="truncate">{t.label}</span>
-                </button>
-              ))}
-            </div>
-          </nav>
+                  <button
+                    type="button"
+                    onClick={() => handleLockAndOpenPinModal("sales")}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-extrabold text-rose-800 hover:bg-rose-100"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Dalje
+                  </button>
+                </div>
+              </div>
+            </header>
 
-          {/* Print Center Modal (80mm Bar / Kitchen / Client Receipt with QR / Z-Report / Waiter Receipt) */}
-          <PrintCenterModal
-            payload={printPayload}
-            business={business}
-            onClose={() => setPrintPayload(null)}
-          />
+            <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+              {(!isManager || reportsTab === "z_reports") && (
+                <ReportsView
+                  business={business}
+                  currentUser={currentUser}
+                  activeLocationId={activeLocationId}
+                  staffDirectory={staffDirectory}
+                  onOpenPrintModal={setPrintPayload}
+                  onNotify={notify}
+                />
+              )}
 
-          {/* Drawers & Utility Modals */}
+              {isManager && reportsTab === "analytics" && (
+                <DashboardView
+                  business={business}
+                  activeLocationId={activeLocationId}
+                  days={days}
+                  onChangeDays={(d) => {
+                    setDays(d);
+                    void fetchBootstrap(activeLocationId, d);
+                  }}
+                  dashboard={dashboard}
+                  onQuickRestock={handleQuickRestock}
+                />
+              )}
+            </main>
+          </div>
+        )}
+
+      {/* STEP 2: FAST TWO-COLUMN STAFF & TOUCH PIN LOGIN MODAL */}
+      <PersistentLoginModal
+        open={loginModalOpen}
+        business={business}
+        userDirectory={userDirectory}
+        showDefaultLoginHint={showDefaultLoginHint}
+        destination={pendingDestination}
+        requireManagerOnly={pendingDestination === "settings"}
+        onLoginSuccess={handlePinLoginSuccess}
+        onCancelToLauncher={() => setLoginModalOpen(false)}
+      />
+
+      {/* 80mm Thermal Print Center Modal (Bar / Kitchen / Client QR / Z-Report / Waiter Receipt) */}
+      <PrintCenterModal
+        payload={printPayload}
+        business={business}
+        onClose={() => setPrintPayload(null)}
+      />
+
+      {/* Utility Modals */}
+      {authenticated && currentUser && (
+        <>
           <AlertsDrawer
             open={alertsOpen}
             onClose={() => setAlertsOpen(false)}
-            isManager={isManager}
+            isManager={Boolean(isManager)}
             alerts={alerts}
             alertSettings={alertSettings}
             onRefresh={() => fetchBootstrap()}

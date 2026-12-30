@@ -8,7 +8,7 @@ import {
   todayIsoDate,
   toLocalDateKey,
 } from "./format";
-import { hashPassword } from "./password";
+import { hashPassword, verifyPassword } from "./password";
 import { generateReceiptQr } from "./receipt-qr";
 import type {
   AppDatabaseState,
@@ -137,7 +137,7 @@ export function createInitialSeedState(): AppDatabaseState {
   const supFoodId = "sup_agrofresco";
   const supDrinkId = "sup_tiranabev";
 
-  const adminHash = hashPassword("admin123");
+  const adminHash = hashPassword("0000");
   const staffHash = hashPassword("1234");
 
   const users: UserAccount[] = [
@@ -1141,13 +1141,25 @@ function normalizeLoadedState(raw: Partial<AppDatabaseState>): AppDatabaseState 
     },
   };
 
+  const shouldUpgradeDefaultDemoPin =
+    (raw.version ?? 2) < 3 && raw.showDefaultLoginHint === true;
+
   const users: UserAccount[] = Array.isArray(raw.users) && raw.users.length > 0
-    ? raw.users.map((u) => ({
-        ...u,
-        role: normalizeRole(u.role, u.username),
-        assignedLocationId: u.assignedLocationId ?? null,
-        isActive: u.isActive !== false,
-      }))
+    ? raw.users.map((u) => {
+        const nextHash =
+          shouldUpgradeDefaultDemoPin &&
+          u.role === "manager" &&
+          verifyPassword("admin123", u.passwordHash)
+            ? hashPassword("0000")
+            : u.passwordHash;
+        return {
+          ...u,
+          passwordHash: nextHash,
+          role: normalizeRole(u.role, u.username),
+          assignedLocationId: u.assignedLocationId ?? null,
+          isActive: u.isActive !== false,
+        };
+      })
     : seed.users;
 
   const products: Product[] = Array.isArray(raw.products)
@@ -1168,7 +1180,7 @@ function normalizeLoadedState(raw: Partial<AppDatabaseState>): AppDatabaseState 
   const orders: Order[] = Array.isArray(raw.orders)
     ? raw.orders.map((o) => ({
         ...o,
-        tableName: o.tableName || "Banaku",
+        tableName: o.tableName || "BANAK",
         guestCount:
           typeof o.guestCount === "number" && o.guestCount >= 1
             ? Math.round(o.guestCount)
@@ -1197,7 +1209,7 @@ function normalizeLoadedState(raw: Partial<AppDatabaseState>): AppDatabaseState 
     : seed.orders;
 
   return {
-    version: 2,
+    version: 3,
     showDefaultLoginHint:
       typeof raw.showDefaultLoginHint === "boolean"
         ? raw.showDefaultLoginHint

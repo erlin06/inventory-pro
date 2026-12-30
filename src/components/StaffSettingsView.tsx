@@ -647,16 +647,17 @@ export default function StaffSettingsView({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Fjalëkalimi Fillestar *
+                  Kodi PIN Numerik (ose Fjalëkalimi) *
                 </label>
                 <input
                   type="password"
+                  inputMode="numeric"
                   required
                   minLength={4}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimumi 4 karaktere"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="p.sh. 4 shifra (1234, 2580...)"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               {role !== "manager" && (
@@ -697,13 +698,13 @@ export default function StaffSettingsView({
         </div>
       )}
 
-      {/* Manager Reset Any User Password Modal */}
+      {/* Manager Reset Any User Password / PIN Modal */}
       {pwdTargetUser && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h3 className="text-base font-extrabold text-slate-900">
-                Ndrysho Fjalëkalimin — {pwdTargetUser.fullName}
+                Ndrysho PIN / Fjalëkalimin — {pwdTargetUser.fullName}
               </h3>
               <button
                 type="button"
@@ -716,16 +717,17 @@ export default function StaffSettingsView({
             <form onSubmit={handleResetStaffPassword} className="mt-4 space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-bold text-slate-700">
-                  Fjalëkalimi i Ri për @{pwdTargetUser.username}
+                  Kodi i Ri PIN për @{pwdTargetUser.username}
                 </label>
                 <input
                   type="password"
+                  inputMode="numeric"
                   required
                   minLength={4}
                   value={newStaffPassword}
                   onChange={(e) => setNewStaffPassword(e.target.value)}
-                  placeholder="Shkruani fjalëkalimin e ri..."
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="Shkruani PIN-in e ri (min. 4 shifra)..."
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">

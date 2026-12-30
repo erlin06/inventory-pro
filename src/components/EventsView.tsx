@@ -37,6 +37,7 @@ interface EventsViewProps {
   events: EventBooking[];
   fixedMenus: FixedMenu[];
   products: Product[];
+  initialSubTab?: "events" | "menus";
   onRefresh: () => Promise<void>;
   onOpenPrintModal: (payload: PrintModalPayload) => void;
   onNotify: (type: "success" | "error", text: string) => void;
@@ -57,6 +58,7 @@ export default function EventsView({
   events,
   fixedMenus,
   products,
+  initialSubTab = "events",
   onRefresh,
   onOpenPrintModal,
   onNotify,
@@ -64,7 +66,7 @@ export default function EventsView({
   const isManager = currentUser.role === "manager";
   const cur = business.currency;
 
-  const [subTab, setSubTab] = useState<"events" | "menus">("events");
+  const [subTab, setSubTab] = useState<"events" | "menus">(initialSubTab);
   const [statusFilter, setStatusFilter] = useState<
     "ALL" | "UPCOMING" | "COMPLETED"
   >("ALL");
